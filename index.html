@@ -436,6 +436,7 @@ let ocrWorker = null;
 let smolGenerator = null;
 let pipelineReady = false;
 let pipelineLoading = false;
+let llmReady = false;
 
 // ── 1. Inizializzazione OCR (Tesseract.js v5) ──
 async function initOCR() {
@@ -446,10 +447,18 @@ async function initOCR() {
   return ocrWorker;
 }
 
-// ── 2. Inizializzazione Mini-LLM (SmolLM2-360M via Transformers.js) ──
+// ── 2. Inizializzazione Mini-LLM (SmolLM2-135M via Transformers.js) ──
 async function initSmolLM() {
   if (smolGenerator) return smolGenerator;
-  updatePipelineStatus('⏳ Scaricamento SmolLM2-360M (~250 MB, solo la prima volta)…');
+
+  // Salta l'AI sui dispositivi con poca RAM (evita crash/OOM del browser)
+  const mem = navigator.deviceMemory || navigator.hardwareConcurrency || 8;
+  if (mem <= 2) {
+    updatePipelineStatus('⚠️ Memoria insufficiente: AI disattivata, uso OCR + regole');
+    return null;
+  }
+
+  updatePipelineStatus('⏳ Scaricamento SmolLM2-135M (~90 MB, solo la prima volta)…');
 
   // Import dinamico ESM — nessun bundler necessario
   const { pipeline: hfPipeline } = await import(
@@ -458,7 +467,7 @@ async function initSmolLM() {
 
   smolGenerator = await hfPipeline(
     'text-generation',
-    'HuggingFaceTB/SmolLM2-360M-Instruct',
+    'HuggingFaceTB/SmolLM2-135M-Instruct',
     { dtype: 'q4' }                     // quantizzato int4 per velocità
   );
 
@@ -472,9 +481,17 @@ async function initVisionPipeline() {
   pipelineLoading = true;
   try {
     await initOCR();
-    await initSmolLM();
+    // L'AI è opzionale: se il download/init fallisce, si prosegue con OCR + regole
+    try {
+      const gen = await initSmolLM();
+      llmReady = !!gen;
+    } catch (e) {
+      console.warn('AI non disponibile, uso solo OCR + regole:', e);
+      llmReady = false;
+      toast('⚠️ AI non caricata: procedo con OCR + regole locali', 'warn');
+    }
     pipelineReady = true;
-    toast('🧠 Pipeline OCR+AI pronta!');
+    toast(llmReady ? '🧠 Pipeline OCR+AI pronta!' : '✅ Pipeline OCR pronta (senza AI)');
   } catch (e) {
     console.error('Pipeline init error:', e);
     toast('⚠️ Errore init pipeline: ' + e.message, 'error');
@@ -492,7 +509,9 @@ async function ocrFromCanvas(canvas) {
 
 // ── 5. Estrazione strutturata con SmolLM2 ──
 async function extractFieldsWithLLM(rawText) {
+  if (!llmReady) return {};
   const gen = await initSmolLM();
+  if (!gen) return {};
 
   const prompt = [
     { role: 'system', content:
