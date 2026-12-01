@@ -577,12 +577,12 @@ async function extractFieldsWithLLM(rawText) {
 
 // ── 6. PIPELINE COMPLETA: frame → barcode + OCR + LLM → apprendimento ──
 // Estrazione campi via server (modello remoto Vercel)
-async function remoteExtractLabel(text){
+async function remoteExtractLabel(image, text){
   try{
     const r = await fetch('/api/label', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ text })
+      body: JSON.stringify({ image: image || '', text: text || '' })
     });
     if(!r.ok) return null;
     const data = await r.json();
@@ -603,14 +603,16 @@ async function scanLabelFull(canvas) {
     }
   } catch (e) { /* fallback: il tuo ZXing già esistente lo gestisce */ }
 
-  // B) OCR (Tesseract)
+  // B) OCR (Tesseract) + immagine per l'AI vision
   const ocrText = await ocrFromCanvas(canvas);
   console.log('[OCR raw]', ocrText);
+  let imageData = '';
+  try { imageData = canvas.toDataURL('image/jpeg', 0.85); } catch(e){}
 
-  // C) Estrazione: 1) AI remota (server), 2) LLM locale, 3) regole locali
+  // C) Estrazione: 1) AI remota vision (immagine), 2) LLM locale, 3) regole locali
   let extracted = {};
-  if (ocrText.trim().length > 3 && state.useAI !== false) {
-    extracted = (await remoteExtractLabel(ocrText)) || {};
+  if (state.useAI !== false && (imageData || ocrText.trim().length > 3)) {
+    extracted = (await remoteExtractLabel(imageData, ocrText)) || {};
     console.log('[Remote extracted]', extracted);
   }
   if (!extracted.name && !extracted.brand && !extracted.articleCode && ocrText.trim().length > 3 && state.useAI !== false) {
