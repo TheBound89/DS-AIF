@@ -1,14 +1,10 @@
+import { SKILLS, MAX_TOKENS } from "./skills.js";
+
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const KEY = process.env.GEMINI_API_KEY;
 const URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
-const SYS =
-  "Sei un estrattore di dati da etichette di calzature. Guarda l'immagine dell'etichetta e leggi SOLO i dati del prodotto. " +
-  "Ignora completamente testo legale, istruzioni, avvertenze e frasi generiche. " +
-  "Mappa ogni informazione al campo corretto: brand (marca), name (modello), articleCode (codice articolo/modello), " +
-  "color (colore), size (taglia, solo numero), ean (codice a barre 8-14 cifre). " +
-  "Rispondi ESCLUSIVAMENTE con un JSON valido, senza commenti. Se un campo non è presente o non è leggibile, omettilo. " +
-  'Esempio: {"brand":"Nike","name":"Air Max","articleCode":"CW2288","color":"nero","size":"42","ean":"8809876543210"}';
+const SYS = SKILLS;
 
 function extractJson(text) {
   if (!text) return {};
@@ -53,7 +49,7 @@ export default async function handler(req, res) {
 
     const payload = {
       contents: [{ role: "user", parts }],
-      generationConfig: { maxOutputTokens: 200, temperature: 0.1 }
+      generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: 0.1 }
     };
 
     const r = await fetch(`${URL}?key=${KEY}`, {

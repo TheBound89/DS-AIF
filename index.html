@@ -200,6 +200,26 @@ label:first-child{margin-top:0}
         </div>
       </div>
       <div class="row" style="margin-top:0.75rem">
+        <div style="flex:1">
+          <label>Data ordine</label>
+          <input type="date" id="ord-date">
+        </div>
+        <div style="flex:1">
+          <label>Corriere</label>
+          <select id="ord-corriere">
+            <option value="">Nessuno</option>
+            <option>SDA</option>
+            <option>UPS</option>
+            <option>DHL</option>
+            <option>GLS</option>
+            <option>BRT</option>
+            <option>TNT</option>
+            <option>Poste</option>
+            <option>Altro</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:0.75rem">
         <input type="text" id="ord-ean" placeholder="Codice EAN (opzionale)" style="flex:2">
         <input type="number" id="ord-qty" placeholder="Qtà" value="1" min="1" style="flex:0 0 70px">
         <button class="btn btn-primary" onclick="addToOrder()">+ Aggiungi</button>
@@ -335,6 +355,10 @@ label:first-child{margin-top:0}
             <option value="🥿">🥿 Ballerine</option>
             <option value="📦">📦 Altro</option>
           </select>
+        </div>
+        <div>
+          <label>Quantità</label>
+          <input type="number" id="cat-qty" value="1" min="1" style="min-width:80px">
         </div>
       </div>
       <div style="margin-top:0.75rem">
@@ -599,6 +623,23 @@ async function scanLabelFull(canvas) {
     }
   } catch (e) { /* fallback: il tuo ZXing già esistente lo gestisce */ }
 
+  // A2) Memoria: se l'EAN è già noto, riusa i campi (nessuna chiamata AI → più veloce)
+  let extracted = {};
+  if (barcodeResult) {
+    const mem = findByEan(gtinNormalize(barcodeResult).gtin);
+    if (mem) {
+      extracted = {
+        name: mem.name || '',
+        brand: mem.brand || '',
+        articleCode: mem.articleCode || '',
+        color: mem.color || '',
+        size: mem.sizes && mem.sizes.eu != null ? String(mem.sizes.eu).replace('.', ',') : '',
+        ean: barcodeResult
+      };
+      console.log('[Memory hit]', extracted);
+    }
+  }
+
   // B) OCR (Tesseract) opzionale + immagine per l'AI vision
   let ocrText = '';
   try { ocrText = await ocrFromCanvas(canvas); } catch(e){ console.warn('OCR non disponibile, proseguo con la sola immagine:', e); }
@@ -606,9 +647,8 @@ async function scanLabelFull(canvas) {
   let imageData = '';
   try { imageData = canvas.toDataURL('image/jpeg', 0.85); } catch(e){}
 
-  // C) Estrazione: 1) AI remota vision (immagine), 2) LLM locale, 3) regole locali
-  let extracted = {};
-  if (state.useAI !== false && (imageData || ocrText.trim().length > 3)) {
+  // C) Estrazione: solo se la memoria non ha già dato i campi → AI remota vision, poi LLM, poi regole
+  if (!extracted.name && !extracted.brand && !extracted.articleCode && state.useAI !== false && (imageData || ocrText.trim().length > 3)) {
     extracted = (await remoteExtractLabel(imageData, ocrText)) || {};
     console.log('[Remote extracted]', extracted);
   }
@@ -973,14 +1013,21 @@ function addToOrder(){
   const color = document.getElementById('ord-color').value.trim();
   const ean = document.getElementById('ord-ean').value.trim();
   const qty = Math.max(1, parseInt(document.getElementById('ord-qty').value,10) || 1);
+  const date = document.getElementById('ord-date').value || todayISO();
+  const corriere = document.getElementById('ord-corriere').value || '';
   if(!name){ toast('Inserisci almeno il modello','error'); return; }
   const items = [];
-  for(let i=0;i<qty;i++) items.push({id:newId(), name, brand, size, color, ean, done:false});
+  for(let i=0;i<qty;i++) items.push({id:newId(), name, brand, size, color, ean, date, corriere, done:false});
   pushToOrder(items);
   ['ord-model','ord-brand','ord-size','ord-color','ord-ean'].forEach(id=>{ document.getElementById(id).value=''; });
   document.getElementById('ord-qty').value = '1';
   document.getElementById('ord-suggest').style.display = 'none';
   toast('Aggiunto: '+name);
+}
+
+function todayISO(){
+  const d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
 
 function renderOrder(){
@@ -993,18 +1040,40 @@ function renderOrder(){
     if(actions) actions.style.display = 'none';
     return;
   }
+  // Raggruppa per data + corriere (ogni gruppo = un ordine/spedizione)
+  const groups = {};
+  state.order.forEach(it=>{
+    const d = it.date || 'Senza data';
+    const c = it.corriere || 'Nessuno';
+    const key = d+'||'+c;
+    if(!groups[key]) groups[key] = {date:d, corriere:c, items:[]};
+    groups[key].items.push(it);
+  });
+  const keys = Object.keys(groups).sort((a,b)=>
+    groups[a].date.localeCompare(groups[b].date) || groups[a].corriere.localeCompare(groups[b].corriere));
+
   pill.textContent = state.order.length + ' articoli';
   if(actions) actions.style.display = 'flex';
-  list.innerHTML = state.order.map(item => `
-    <div class="order-item ${item.done?'done':''}" id="oi-${item.id}">
-      <input type="checkbox" ${item.done?'checked':''} onchange="toggleItem(${item.id})">
-      <div class="order-info">
-        <div class="order-name">${esc(item.name)}${item.size?' — Taglia '+esc(item.size):''}${item.color?' / '+esc(item.color):''}</div>
-        <div class="order-meta">${esc(item.brand||'—')} ${item.ean?'<span class="order-code">'+esc(item.ean)+'</span>':''}</div>
+
+  list.innerHTML = keys.map(k=>{
+    const g = groups[k];
+    const done = g.items.filter(i=>i.done).length;
+    const header = `<div style="display:flex;justify-content:space-between;align-items:center;margin:0.6rem 0 0.25rem">
+        <strong>📅 ${esc(g.date)}${g.corriere!=='Nessuno'?' · 🚚 '+esc(g.corriere):''}</strong>
+        <span class="pill pill-blue">${g.items.length} art. · ${done} fatti</span>
+      </div>`;
+    const items = g.items.map(item => `
+      <div class="order-item ${item.done?'done':''}" id="oi-${item.id}">
+        <input type="checkbox" ${item.done?'checked':''} onchange="toggleItem(${item.id})">
+        <div class="order-info">
+          <div class="order-name">${esc(item.name)}${item.size?' — Taglia '+esc(item.size):''}${item.color?' / '+esc(item.color):''}</div>
+          <div class="order-meta">${esc(item.brand||'—')} ${item.ean?'<span class="order-code">'+esc(item.ean)+'</span>':''}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="removeFromOrder(${item.id})" title="Rimuovi">🗑</button>
       </div>
-      <button class="btn btn-ghost btn-sm" onclick="removeFromOrder(${item.id})" title="Rimuovi">🗑</button>
-    </div>
-  `).join('');
+    `).join('');
+    return header + items;
+  }).join('');
   updateBadge();
 }
 
@@ -1155,6 +1224,7 @@ function addToCatalog(data){
   const ean   = data?.ean   || document.getElementById('cat-ean').value.trim();
   const type  = data?.type  || document.getElementById('cat-type').value;
   const notes = data?.notes || document.getElementById('cat-notes').value.trim();
+  const qty   = data?.qty || Math.max(1, parseInt(document.getElementById('cat-qty').value,10) || 1);
 
   if(!name){ toast('Inserisci almeno il nome','error'); return false; }
 
@@ -1179,7 +1249,7 @@ function addToCatalog(data){
     }
     c.name = name; c.brand = brand; c.code = code;
     c.size = size; c.color = color; c.ean  = ean;
-    c.type = type; c.notes = notes;
+    c.type = type; c.notes = notes; c.qty = qty;
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -1203,10 +1273,10 @@ function addToCatalog(data){
     if(existing){
       existing.name = name; existing.brand = brand; existing.code = code;
       existing.size = size; existing.color = color; existing.type = type;
-      existing.notes = notes;
+      existing.notes = notes; existing.qty = (existing.qty||1) + qty;
     } else {
       state.catalog.push({
-        id: newId(), name, brand, code, size, color, ean, type, notes
+        id: newId(), name, brand, code, size, color, ean, type, notes, qty
       });
     }
   }
@@ -1216,7 +1286,7 @@ function addToCatalog(data){
   // ══════════════════════════════════════════════════════════════
   else {
     state.catalog.push({
-      id: newId(), name, brand, code, size, color, ean, type, notes
+      id: newId(), name, brand, code, size, color, ean, type, notes, qty
     });
   }
 
@@ -1272,6 +1342,7 @@ function addToCatalog(data){
           <div class="cat-name">${esc(c.name)}${c.size?' — '+esc(c.size):''}</div>
           <div class="cat-meta">${esc(c.brand||'')}${c.color?' / '+esc(c.color):''}${c.code?' • <span class="cat-code">'+esc(c.code)+'</span>':''}</div>
           ${c.ean?'<div class="cat-code" style="margin-top:2px">EAN: '+esc(c.ean)+'</div>':''}
+          ${c.qty?'<div style="margin-top:2px"><span class="pill pill-blue">Qtà: '+esc(c.qty)+'</span></div>':''}
           ${c.notes?'<div style="font-size:0.72rem;color:var(--muted);margin-top:2px">'+esc(c.notes)+'</div>':''}
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
@@ -1398,15 +1469,28 @@ function renderDashboard(){
     dl.innerHTML = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>Nessun ordine in corso.</div>';
     return;
   }
-  dl.innerHTML = state.order.map(item => `
-    <div class="order-item ${item.done?'done':''}">
-      <div>${item.done?'✅':'⏳'}</div>
-      <div class="order-info">
-        <div class="order-name">${esc(item.name)}${item.size?' — '+esc(item.size):''}${item.color?' / '+esc(item.color):''}</div>
-        <div class="order-meta">${esc(item.brand||'—')}</div>
+  const groups = {};
+  state.order.forEach(it=>{
+    const d = it.date || 'Senza data';
+    const c = it.corriere || 'Nessuno';
+    const k = d+'||'+c;
+    if(!groups[k]) groups[k] = {date:d, corriere:c, items:[]};
+    groups[k].items.push(it);
+  });
+  const keys = Object.keys(groups).sort((a,b)=>
+    groups[a].date.localeCompare(groups[b].date) || groups[a].corriere.localeCompare(groups[b].corriere));
+  dl.innerHTML = keys.map(k=>{
+    const g = groups[k];
+    const done = g.items.filter(i=>i.done).length;
+    const tot = g.items.length;
+    return `<div class="catalog-item" style="background:var(--bg3);border-radius:8px;padding:0.6rem 0.75rem;margin-bottom:0.5rem">
+      <div class="cat-info">
+        <div class="cat-name">📅 ${esc(g.date)}${g.corriere!=='Nessuno'?' · 🚚 '+esc(g.corriere):''}</div>
+        <div class="cat-meta">${tot} articoli · ${done} completati · ${tot-done} da fare</div>
       </div>
-      <span class="pill ${item.done?'pill-green':'pill-warn'}">${item.done?'Fatto':'Da fare'}</span>
-    </div>`).join('');
+      <span class="pill ${done===tot?'pill-green':'pill-warn'}">${done}/${tot}</span>
+    </div>`;
+  }).join('');
 }
 
 /* =========================================================
@@ -1718,7 +1802,7 @@ function handleScannedCode(code){
 function addScannedToOrder(){
   if(!window._scannedItem) return;
   const it = window._scannedItem;
-  pushToOrder([{id:newId(), name:it.name, brand:it.brand||'', size:it.size||'', color:it.color||'', ean:it.ean||'', done:false}]);
+  pushToOrder([{id:newId(), name:it.name, brand:it.brand||'', size:it.size||'', color:it.color||'', ean:it.ean||'', date:it.date||todayISO(), corriere:it.corriere||'', done:false}]);
   toast('Aggiunto all\'ordine: '+(it.name||it.ean));
   closeLabelResult();
 }
@@ -3244,6 +3328,7 @@ function assistantModelInfo(){
 /* =========================================================
    AVVIO
    ========================================================= */
+(function(){ var d=document.getElementById('ord-date'); if(d && !d.value) d.value=todayISO(); })();
 renderOrder();
 renderDashboard();
 renderCatalog();
