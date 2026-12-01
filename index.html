@@ -2015,16 +2015,14 @@ async function sendAI(){
   await new Promise(r => setTimeout(r, 120));
   let reply = null;
   try {
-    if(state.useAI !== false){
-      // 1) AI remota (server) — non blocca il telefono
-      reply = await remoteGenerateReply(text);
-      // 2) AI locale (solo dispositivi capaci)
-      if(!reply){
-        try { reply = await generateAIReply(text); }
-        catch(e){ console.warn('Assistente LLM locale non disponibile:', e); }
-      }
+    // 1) Esegui sempre il motore a regole: applica le azioni (ordine/catalogo) e risponde
+    reply = assistantRespond(text);
+    // 2) Se il motore non ha riconosciuto un comando, prova l'AI (solo testo, non azioni)
+    if(state.useAI !== false && /^Non ho capito la richiesta/.test(reply)){
+      let ai = await remoteGenerateReply(text);
+      if(!ai){ try { ai = await generateAIReply(text); } catch(e){} }
+      if(ai) reply = ai;
     }
-    if(!reply) reply = assistantRespond(text);
   } catch(err){
     console.error('assistente:', err);
     reply = '⚠️ Non sono riuscito a elaborare il comando. Riprova o scrivi «aiuto».';
