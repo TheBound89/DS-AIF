@@ -265,12 +265,13 @@ label:first-child{margin-top:0}
         🏷️ Scansiona Etichetta (OCR + AI)
       </button>
 
-      <!-- Risultato scansione etichetta -->
+      <!-- Risultato scansione (unificato: EAN + dati AI) -->
       <div id="label-scan-result" style="display:none; margin-top:0.75rem"
            class="card" >
-        <h4 style="margin:0 0 0.5rem">🏷️ Dati estratti dall'etichetta</h4>
+        <h4 style="margin:0 0 0.5rem">📦 Risultato scansione</h4>
         <div id="label-fields"></div>
-        <div class="row" style="margin-top:0.75rem; gap:0.5rem">
+        <div class="row" style="margin-top:0.75rem; gap:0.5rem; flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="addScannedToOrder()">➕ Aggiungi all'ordine</button>
           <button class="btn btn-primary" onclick="sendLabelToCatalog()">💾 Salva in Catalogo</button>
           <button class="btn btn-ghost" onclick="closeLabelResult()">✖️ Chiudi</button>
         </div>
@@ -278,12 +279,7 @@ label:first-child{margin-top:0}
     </div>
 
     <div class="card" id="scan-found-card" style="display:none">
-      <div class="card-title">Prodotto rilevato</div>
       <div id="scan-found-info"></div>
-      <div style="display:flex;gap:0.5rem;margin-top:0.75rem;flex-wrap:wrap">
-        <button class="btn btn-primary" onclick="addScannedToOrder()">+ Aggiungi all'ordine</button>
-        <button class="btn btn-ghost" onclick="addScannedToCatalog()">📚 Salva in catalogo</button>
-      </div>
     </div>
 
     <div class="card">
@@ -708,47 +704,54 @@ async function triggerLabelScan() {
   }
 }
 
-function showLabelResult(item) {
+function renderUnified(item, note){
   const box = document.getElementById('label-scan-result');
   const fields = document.getElementById('label-fields');
   if (!box || !fields) return;
 
   const rows = [
     ['EAN',      item.ean],
-    ['Articolo', item.code],
+    ['Articolo', item.code || item.articleCode],
     ['Nome',     item.name],
     ['Brand',    item.brand],
     ['Colore',   item.color],
     ['Taglia',   item.size],
   ].filter(r => r[1]);
 
-  fields.innerHTML = rows.map(r =>
+  let html = rows.map(r =>
     `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)">
        <strong>${esc(r[0])}</strong>
        <span>${esc(r[1])}</span>
      </div>`
   ).join('') || '<div class="empty">Nessun dato trovato</div>';
 
-  // Mostra anche il testo OCR grezzo (utile per debug)
+  if (note) html += `<div style="font-size:0.72rem;color:var(--accent2);margin-top:6px">${esc(note)}</div>`;
+
   if (item.raw) {
-    fields.innerHTML += `
+    html += `
       <details style="margin-top:0.5rem">
-        <summary style="cursor:pointer;font-size:0.8rem;color:var(--muted)">
-          Mostra testo OCR grezzo
-        </summary>
+        <summary style="cursor:pointer;font-size:0.8rem;color:var(--muted)">Mostra testo OCR grezzo</summary>
         <pre style="font-size:0.75rem;white-space:pre-wrap;max-height:120px;overflow:auto;
-                    background:var(--surface);padding:0.5rem;border-radius:6px;margin-top:4px"
-        >${esc(item.raw)}</pre>
+                    background:var(--surface);padding:0.5rem;border-radius:6px;margin-top:4px">${esc(item.raw)}</pre>
       </details>`;
   }
 
+  fields.innerHTML = html;
+  window._scannedItem = item;
+  const sf = document.getElementById('scan-found-card');
+  if (sf) sf.style.display = 'none';
   box.style.display = 'block';
+}
+
+function showLabelResult(item) {
+  renderUnified(item, '🧠 Dati estratti dall’AI');
 }
 
 function closeLabelResult() {
   const box = document.getElementById('label-scan-result');
   if (box) box.style.display = 'none';
   lastLabelItem = null;
+  window._scannedItem = null;
 }
 
 function sendLabelToCatalog() {
@@ -1691,10 +1694,6 @@ function stopCamera(){
 
 function handleScannedCode(code){
   const res = resolveCode(code);
-  const card = document.getElementById('scan-found-card');
-  const info = document.getElementById('scan-found-info');
-  card.style.display = 'block';
-
   let item = res.prototype ? prototypeToItem(res.prototype) : null;
   let note = '';
   if(res.status === 'exact') note = '🧠 riconosciuto dal modello';
@@ -1709,21 +1708,11 @@ function handleScannedCode(code){
   }
   if(item && !item.ean) item.ean = code;
 
-  if(item){
-    info.innerHTML = `<div class="catalog-item" style="background:var(--bg3);border-radius:8px;padding:0.75rem">
-      <div class="cat-icon">${esc(item.type||'👟')}</div>
-      <div class="cat-info">
-        <div class="cat-name"><strong>${esc(item.name)}</strong>${item.size?' — T.'+esc(item.size):''}</div>
-        <div class="cat-meta">${esc(item.brand||'')} / ${esc(item.color||'')}</div>
-        <div class="cat-code">EAN: ${esc(item.ean)}</div>
-        ${note?'<div style="font-size:0.72rem;color:var(--accent2);margin-top:2px">'+esc(note)+'</div>':''}
-      </div></div>`;
-    window._scannedItem = item;
-  } else {
-    info.innerHTML = `<div style="color:var(--warn);padding:0.5rem">⚠️ Codice <strong>${esc(code)}</strong> non conosciuto.<br>
-      <span style="font-size:0.8rem;color:var(--muted)">Aggiungilo all'ordine o al catalogo: il modello lo ricorderà.</span></div>`;
-    window._scannedItem = {name:'Prodotto '+code, ean:code, brand:'', size:'', color:'', type:'📦'};
+  if(!item){
+    item = {name:'Prodotto '+code, ean:code, brand:'', size:'', color:'', type:'📦'};
+    note = '⚠️ Codice non conosciuto: aggiungilo all’ordine o al catalogo.';
   }
+  renderUnified(item, note);
 }
 
 function addScannedToOrder(){
@@ -1731,6 +1720,7 @@ function addScannedToOrder(){
   const it = window._scannedItem;
   pushToOrder([{id:newId(), name:it.name, brand:it.brand||'', size:it.size||'', color:it.color||'', ean:it.ean||'', done:false}]);
   toast('Aggiunto all\'ordine: '+(it.name||it.ean));
+  closeLabelResult();
 }
 
 function addScannedToCatalog(){
@@ -1743,7 +1733,9 @@ function addScannedToCatalog(){
     document.getElementById('cat-ean').value = it.ean||'';
     document.getElementById('cat-size').value = it.size||'';
     document.getElementById('cat-color').value = it.color||'';
+    document.getElementById('cat-code').value = it.code||it.articleCode||'';
   },100);
+  closeLabelResult();
 }
 
 function manualSearch(){
@@ -1753,16 +1745,10 @@ function manualSearch(){
   const found = state.catalog.find(c => c.ean===val || c.code===val || (c.name||'').toLowerCase().includes(val.toLowerCase()));
   if(found){
     res.innerHTML = '✅ Trovato: <strong>'+esc(found.name)+'</strong> — '+esc(found.brand||'')+' T.'+esc(found.size||'?')+' — '+esc(found.color||'');
-    window._scannedItem = found;
-    document.getElementById('scan-found-card').style.display = 'block';
-    document.getElementById('scan-found-info').innerHTML = `<div style="padding:0.5rem;font-size:0.875rem">
-      <strong>${esc(found.type)} ${esc(found.name)}</strong> — Taglia ${esc(found.size||'?')} / ${esc(found.color||'')}<br>
-      <span style="color:var(--muted)">Marca: ${esc(found.brand||'—')} | EAN: ${esc(found.ean||'—')}</span></div>`;
+    renderUnified({...found, ean:found.ean||val}, '✅ trovato nel catalogo');
   } else {
     res.innerHTML = '<span style="color:var(--warn)">⚠️ Codice/modello non trovato nel catalogo locale.</span>';
-    window._scannedItem = {name:val, ean:val, brand:'', size:'', color:'', type:'📦'};
-    document.getElementById('scan-found-card').style.display = 'block';
-    document.getElementById('scan-found-info').innerHTML = `<div style="color:var(--warn);padding:0.5rem">Prodotto "<strong>${esc(val)}</strong>" non in catalogo. Puoi aggiungerlo.</div>`;
+    renderUnified({name:val, ean:val, brand:'', size:'', color:'', type:'📦'}, '⚠️ non in catalogo: puoi aggiungerlo');
   }
 }
 
