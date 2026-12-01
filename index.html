@@ -2433,9 +2433,10 @@ function assistantAddOrder(raw){
   if(!sizeLabels.length) sizeLabels = [''];
 
   const items = [];
+  const _date = todayISO();
   sizeLabels.forEach(sz => {
     for(let k=0;k<p.qty;k++){
-      items.push({id:newId(), name, brand, size:sz, color, ean, done:false, type});
+      items.push({id:newId(), name, brand, size:sz, color, ean, date:_date, corriere:'', done:false, type});
     }
   });
   pushToOrder(items);
