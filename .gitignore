@@ -1,0 +1,9 @@
+# Token e segreti (mai committare)
+Tok_*.txt
+*.token
+*.key
+.env
+.env.*
+
+# Esempi di etichette (immagini locali)
+Etichette/
