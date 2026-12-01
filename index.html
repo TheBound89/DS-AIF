@@ -1152,23 +1152,29 @@ function renderOrder(){
         <strong>📅 ${esc(g.date)}${g.corriere!=='Nessuno'?' · 🚚 '+esc(g.corriere):''}</strong>
         <span class="pill pill-blue">${g.items.length} art. · ${done} fatti</span>
       </div>`;
-    const items = g.items.map(item => {
-      const chips = [];
-      if(item.brand)  chips.push('🏷️ '+esc(item.brand));
-      if(item.size)   chips.push('📏 '+esc(item.size));
-      if(item.color)  chips.push('🎨 '+esc(item.color));
-      if(item.ean)    chips.push('🔢 '+esc(item.ean));
-      const meta = chips.length
-        ? chips.map(c => `<span class="pill pill-blue" style="margin-right:4px">${c}</span>`).join('')
-        : '<span style="color:var(--warn);font-size:0.8rem">⚠️ dati mancanti — completa marca/taglia/colore</span>';
+    const grp = {};
+    g.items.forEach(it=>{
+      const key = [it.brand||'', it.color||'', it.code||it.articleCode||'', it.size||'', it.name||''].join('|');
+      if(!grp[key]) grp[key] = {items:[], it};
+      grp[key].items.push(it);
+    });
+    const items = Object.values(grp).map(o=>{
+      const it = o.it;
+      const n = o.items.length;
+      const brand = it.brand || '—';
+      const color = it.color || '—';
+      const code = it.code || it.articleCode || it.name || '';
+      const size = it.size || '—';
+      const title = `${brand} / ${color} • ${code} / ${size}`;
+      const qty = n>1 ? ` <span class="pill pill-blue">x${n}</span>` : '';
+      const ids = o.items.map(x=>x.id);
       return `
-      <div class="order-item ${item.done?'done':''}" id="oi-${item.id}">
-        <input type="checkbox" ${item.done?'checked':''} onchange="toggleItem(${item.id})">
+      <div class="order-item ${it.done?'done':''}">
+        <input type="checkbox" ${it.done?'checked':''} onchange="toggleGroup(${JSON.stringify(ids)})">
         <div class="order-info">
-          <div class="order-name">${esc(item.name)}</div>
-          <div class="order-meta" style="margin-top:2px">${meta}</div>
+          <div class="order-name">${esc(title)}${qty}</div>
         </div>
-        <button class="btn btn-ghost btn-sm" onclick="removeFromOrder(${item.id})" title="Rimuovi">🗑</button>
+        <button class="btn btn-ghost btn-sm" onclick="removeGroup(${JSON.stringify(ids)})" title="Rimuovi">🗑</button>
       </div>`;
     }).join('');
     return header + items;
@@ -1179,6 +1185,18 @@ function renderOrder(){
 function toggleItem(id){
   const item = state.order.find(i => i.id===id);
   if(item){ item.done = !item.done; saveState(); renderOrder(); renderDashboard(); }
+}
+
+function toggleGroup(ids){
+  const first = state.order.find(i => i.id===ids[0]);
+  const val = first ? !first.done : true;
+  state.order.forEach(i => { if(ids.includes(i.id)) i.done = val; });
+  saveState(); renderOrder(); renderDashboard();
+}
+
+function removeGroup(ids){
+  state.order = state.order.filter(i => !ids.includes(i.id));
+  saveState(); renderOrder(); updateBadge(); renderDashboard();
 }
 
 function removeFromOrder(id){
@@ -1901,7 +1919,7 @@ function handleScannedCode(code){
 function addScannedToOrder(){
   if(!window._scannedItem) return;
   const it = window._scannedItem;
-  pushToOrder([{id:newId(), name:it.name, brand:it.brand||'', size:it.size||'', color:it.color||'', ean:it.ean||'', date:it.date||todayISO(), corriere:it.corriere||'', done:false}]);
+  pushToOrder([{id:newId(), name:it.name, brand:it.brand||'', size:it.size||'', color:it.color||'', ean:it.ean||'', code:it.code||it.articleCode||'', date:it.date||todayISO(), corriere:it.corriere||'', done:false}]);
   toast('Aggiunto all\'ordine: '+(it.name||it.ean));
   closeLabelResult();
 }
@@ -2446,7 +2464,7 @@ function assistantAddOrder(raw){
   const _date = todayISO();
   sizeLabels.forEach(sz => {
     for(let k=0;k<p.qty;k++){
-      items.push({id:newId(), name, brand, size:sz, color, ean, date:_date, corriere:'', done:false, type});
+      items.push({id:newId(), name, brand, size:sz, color, ean, code: p.code || (src && src.code) || '', date:_date, corriere:'', done:false, type});
     }
   });
   pushToOrder(items);
