@@ -1,4 +1,4 @@
-const MODEL = process.env.HF_MODEL || "HuggingFaceTB/SmolLM2-135M-Instruct";
+const MODEL = process.env.HF_MODEL || "meta-llama/Llama-3.2-3B-Instruct";
 const ENDPOINT = "https://router.huggingface.co/v1/chat/completions";
 
 async function callModel(messages, max_tokens, temperature) {
