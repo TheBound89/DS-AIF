@@ -249,6 +249,12 @@ label:first-child{margin-top:0}
            style="text-align:center; font-size:0.8rem; color:var(--muted); margin:0.5rem 0;">
       </div>
 
+      <!-- Interruttore AI -->
+      <label style="display:flex;align-items:center;justify-content:center;gap:0.5rem;margin:0.25rem 0;font-size:0.85rem;color:var(--muted);cursor:pointer">
+        <input type="checkbox" id="use-ai-toggle" style="width:auto;margin:0" checked onchange="toggleAI(this.checked)">
+        Usa AI (modello scaricato)
+      </label>
+
       <!-- Bottone scansione etichetta completa -->
       <button class="btn btn-primary btn-full"
               onclick="triggerLabelScan()"
@@ -400,7 +406,7 @@ label:first-child{margin-top:0}
   <!-- ASSISTENTE -->
   <section id="sec-ai" class="section">
     <div class="card">
-      <div class="card-title">🤖 Assistente magazzino <span class="pill pill-green">offline</span></div>
+      <div class="card-title">🤖 Assistente magazzino <span class="pill pill-green" id="ai-status-pill">offline</span></div>
       <div class="chat-box" id="chat-box"></div>
       <div class="row">
         <input type="text" id="chat-input" placeholder="Es: Aggiungi Nike Air Max 42 nero all'ordine…" onkeydown="if(event.key==='Enter')sendAI()">
@@ -451,14 +457,14 @@ async function initOCR() {
 async function initSmolLM() {
   if (smolGenerator) return smolGenerator;
 
-  // Salta l'AI sui dispositivi con poca RAM (evita crash/OOM del browser)
-  const mem = navigator.deviceMemory || navigator.hardwareConcurrency || 8;
-  if (mem <= 2) {
-    updatePipelineStatus('⚠️ Memoria insufficiente: AI disattivata, uso OCR + regole');
+  // AI disattivata dall'utente → uso OCR + regole
+  if (state.useAI === false) {
+    updatePipelineStatus('⚠️ AI disattivata (interruttore): uso OCR + regole');
+    var pill0 = document.getElementById('ai-status-pill'); if(pill0) pill0.textContent = 'regole';
     return null;
   }
 
-  updatePipelineStatus('⏳ Scaricamento SmolLM2-135M (~90 MB, solo la prima volta)…');
+  updatePipelineStatus('⏳ Caricamento SmolLM2-135M (cache del browser)…');
 
   // Import dinamico ESM — nessun bundler necessario
   const hf = await import(
@@ -475,6 +481,7 @@ async function initSmolLM() {
   );
 
   updatePipelineStatus('✅ SmolLM2 pronto');
+  var pill = document.getElementById('ai-status-pill'); if(pill) pill.textContent = 'AI pronta';
   return smolGenerator;
 }
 
@@ -566,11 +573,24 @@ async function scanLabelFull(canvas) {
   const ocrText = await ocrFromCanvas(canvas);
   console.log('[OCR raw]', ocrText);
 
-  // C) Estrazione con LLM
+  // C) Estrazione: prima LLM (se disponibile), poi fallback a regole locali
   let extracted = {};
   if (ocrText.trim().length > 3) {
-    extracted = await extractFieldsWithLLM(ocrText);
+    extracted = (await extractFieldsWithLLM(ocrText)) || {};
     console.log('[LLM extracted]', extracted);
+  }
+  // Se l'AI è spenta/non ha prodotto campi, analizza il testo OCR col parser a regole
+  if (!extracted.name && !extracted.brand && !extracted.articleCode && ocrText.trim().length > 3) {
+    const p = parseLabel(ocrText);
+    extracted = {
+      name: p.name || '',
+      brand: p.brand || '',
+      articleCode: p.articleCode || p.internalCode || '',
+      color: p.color || '',
+      size: p.sizes && p.sizes.eu != null ? String(p.sizes.eu).replace('.', ',') : '',
+      ean: p.ean || ''
+    };
+    console.log('[Rules extracted]', extracted);
   }
 
   // D) Merge: barcode vince sull'OCR per l'EAN
@@ -713,12 +733,27 @@ function sendLabelToCatalog() {
 /* =========================================================
    STATO
    ========================================================= */
+// Scelta AI predefinita in base alle capacità del dispositivo.
+// Su telefoni deboli (<=4 GB e senza WebGPU) parte con AI spenta (solo regole),
+// ma l'utente può attivarla dall'interruttore.
+function defaultUseAI(){
+  try {
+    var mem = navigator.deviceMemory || 0;
+    var cores = navigator.hardwareConcurrency || 0;
+    var gpu = !!navigator.gpu;
+    if(mem && mem <= 4 && !gpu) return false;
+    if(cores && cores <= 4 && !gpu) return false;
+  } catch(e){}
+  return true;
+}
+
 let state = {
   order: [],       // {id, name, brand, size, color, ean, done}
   catalog: [],     // {id, name, brand, code, size, color, ean, type, notes}
   history: [],     // ordini chiusi
   chatHistory: [], // messaggi assistente
-  model: null      // modello interno: {version, prototypes, stats}
+  model: null,     // modello interno: {version, prototypes, stats}
+  useAI: defaultUseAI()  // usa il modello LLM scaricato per la scansione etichette
 };
 
 let scanStream = null;
@@ -739,7 +774,8 @@ function loadState(){
       catalog: Array.isArray(s.catalog) ? s.catalog : [],
       history: Array.isArray(s.history) ? s.history : [],
       chatHistory: (Array.isArray(s.chatHistory) ? s.chatHistory : []).filter(m => m && !m.typing),
-      model: (s.model && typeof s.model === 'object') ? s.model : null
+      model: (s.model && typeof s.model === 'object') ? s.model : null,
+      useAI: (s.useAI === undefined ? defaultUseAI() : s.useAI !== false)
     };
   } catch(e){}
 }
@@ -747,6 +783,20 @@ function saveState(){
   try { localStorage.setItem('mg_state', JSON.stringify(state)); } catch(e){}
 }
 loadState();
+
+// Sincronizza l'interruttore AI con lo stato salvato
+(function(){ var t = document.getElementById('use-ai-toggle'); if(t) t.checked = state.useAI !== false; })();
+
+function toggleAI(on){
+  state.useAI = !!on;
+  saveState();
+  // Forza il ricaricamento della pipeline alla prossima scansione
+  pipelineReady = false;
+  llmReady = false;
+  updatePipelineStatus(on ? '✅ AI attivata: si carica alla prossima scansione' : '⚠️ AI disattivata: uso OCR + regole');
+  var pill = document.getElementById('ai-status-pill'); if(pill) pill.textContent = on ? 'AI pronta' : 'regole';
+  toast(on ? '🧠 AI attivata' : 'AI disattivata: uso OCR + regole');
+}
 
 // ══ Safety net: assicura che catalog sia sempre un array ══
 if(!Array.isArray(state.catalog)){
@@ -1649,6 +1699,33 @@ function quickAsk(q){
   sendAI();
 }
 
+async function generateAIReply(text){
+  const gen = await initSmolLM();
+  if(!gen) return null;
+  const ord = (state.order||[]).slice(0,20).map(i =>
+    `${i.name||''}${i.brand?(' '+i.brand):''}${i.size?(' T.'+i.size):''}${i.done?'(fatto)':''}`.trim());
+  const cat = (state.catalog||[]).slice(0,10).map(c => `${c.name||''}${c.brand?(' '+c.brand):''}`.trim());
+  const memN = (state.model && Array.isArray(state.model.prototypes)) ? state.model.prototypes.length : 0;
+  const sys =
+    'Sei un assistente di magazzino per un negozio di calzature. Rispondi in italiano, in modo breve e pratico. '
+    + 'Non inventare dati: se non hai l\'informazione, dillo. '
+    + `Contesto attuale — Ordine corrente: ${ord.length?ord.join(', '):'vuoto'}. `
+    + `Catalogo (${(state.catalog||[]).length} prodotti): ${cat.length?cat.join(', '):'vuoto'}. `
+    + `Prodotti in memoria: ${memN}.`;
+  const recent = (state.chatHistory||[]).filter(m => m && !m.typing).slice(-6)
+    .map(m => ({ role: m.role==='user' ? 'user' : 'assistant', content: String(m.text||'') }));
+  const prompt = [{ role:'system', content: sys }, ...recent, { role:'user', content: text }];
+  const out = await gen(prompt, {
+    max_new_tokens: 200,
+    temperature: 0.3,
+    do_sample: true,
+    return_full_text: false
+  });
+  let s = (out && out[0] && out[0].generated_text) || '';
+  s = String(s).trim();
+  return s || null;
+}
+
 async function sendAI(){
   const input = document.getElementById('chat-input');
   const text = (input.value||'').trim();
@@ -1656,10 +1733,17 @@ async function sendAI(){
   input.value = '';
   addUserMsg(text);
   typing = true; renderChat();
-  await new Promise(r => setTimeout(r, 180));
-  let reply;
+  await new Promise(r => setTimeout(r, 120));
+  let reply = null;
   try {
-    reply = assistantRespond(text);
+    if(state.useAI !== false){
+      try {
+        reply = await generateAIReply(text);
+      } catch(e){
+        console.warn('Assistente LLM non disponibile, uso regole:', e);
+      }
+    }
+    if(!reply) reply = assistantRespond(text);
   } catch(err){
     console.error('assistente:', err);
     reply = '⚠️ Non sono riuscito a elaborare il comando. Riprova o scrivi «aiuto».';
