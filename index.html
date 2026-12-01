@@ -1820,17 +1820,19 @@ function buildChatMessages(text){
 
 // AI remota (modello sul server Vercel, nessuna esecuzione sul telefono)
 async function remoteGenerateReply(text){
+  const pill = document.getElementById('ai-status-pill');
   try{
     const r = await fetch('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ messages: buildChatMessages(text), max_tokens: 200, temperature: 0.3 })
     });
-    if(!r.ok) return null;
+    if(!r.ok){ if(pill) pill.textContent = 'regole'; return null; }
     const data = await r.json();
     const s = String((data && data.reply) || '').trim();
+    if(pill) pill.textContent = s ? 'AI remota' : 'regole';
     return s || null;
-  }catch(e){ console.warn('remoteGenerateReply:', e); return null; }
+  }catch(e){ console.warn('remoteGenerateReply:', e); if(pill) pill.textContent = 'regole'; return null; }
 }
 
 // AI locale (solo su dispositivi capaci) — 135M in-browser
