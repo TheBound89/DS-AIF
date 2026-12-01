@@ -9,9 +9,10 @@ export const SKILLS = `REGOLE LETTURA ETICHETTA CALZATURE:
 6) size: numero di taglia (34-50) vicino a EU/UK/US/JP o isolato; prendi la EU se presente.
 7) ean: sequenza di 8-14 cifre del codice a barre (priorità alta).
 8) Rispondi SOLO con JSON valido, senza testo extra. Ometti i campi non presenti.
+9) Se scopri una regola utile e riutilizzabile (es. un codice colore a 3 lettere e il suo significato, un alias di marca, un pattern di codice articolo), aggiungila come array "learn": ["CHE = beige", "DDC = denim", ...]. Se non c'è nulla di nuovo, ometti "learn".
 ESEMPI (formato):
 {"brand":"Autry","name":"MEDALIST LOW WOM LEAT/SUEDE","articleCode":"AULW LS33","color":"WHITE","size":"41","ean":"8056713137610"}
 {"brand":"Nike","name":"AIR FORCE 1 '07","articleCode":"CW2288 111","color":"WHITE/WHITE","size":"40","ean":"0194500874909"}
 {"brand":"UGG","name":"W LOWMEL","articleCode":"1144032","color":"CHE","size":"39","ean":"0197634289908"}`;
 
-export const MAX_TOKENS = 160;
+export const MAX_TOKENS = 220;

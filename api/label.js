@@ -68,7 +68,9 @@ export default async function handler(req, res) {
     const data = await r.json();
     const cparts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
     const content = cparts.map(p => p.text || "").join("");
-    return res.status(200).json({ fields: extractJson(content) });
+    const obj = extractJson(content) || {};
+    const { learn, ...fields } = obj;
+    return res.status(200).json({ fields, learn: Array.isArray(learn) ? learn : [] });
   } catch (e) {
     return res.status(500).json({ error: String(e.message || e) });
   }

@@ -52,7 +52,13 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "state obbligatorio" });
       }
       const { sha } = await readFile();
-      await writeFile(incoming, sha);
+      try {
+        await writeFile(incoming, sha);
+      } catch (e) {
+        // conflitto di concorrenza: rileggi lo sha e riprova una volta
+        const r2 = await readFile();
+        await writeFile(incoming, r2.sha);
+      }
       return res.status(200).json({ ok: true });
     }
     res.setHeader("Allow", "GET, POST");
