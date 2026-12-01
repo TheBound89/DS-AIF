@@ -447,6 +447,12 @@ let pipelineReady = false;
 let pipelineLoading = false;
 let llmReady = false;
 
+// Config AI: remota (server Vercel) di default; locale 135M solo se abilitata.
+const REMOTE_AI = true;
+const USE_LOCAL_LLM = false;
+// Database condiviso online (file JSON nel repo GitHub via /api/state)
+const REMOTE_DB = true;
+
 // ── 1. Inizializzazione OCR (Tesseract.js v5) ──
 async function initOCR() {
   if (ocrWorker) return ocrWorker;
@@ -465,6 +471,16 @@ async function initSmolLM() {
     updatePipelineStatus('⚠️ AI disattivata (interruttore): uso OCR + regole');
     var pill0 = document.getElementById('ai-status-pill'); if(pill0) pill0.textContent = 'regole';
     return null;
+  }
+
+  // Troppa poca RAM (<=3 GB): l'LLM andrebbe in OOM → solo regole
+  if (navigator.deviceMemory && navigator.deviceMemory <= 3) {
+    updatePipelineStatus('⚠️ RAM insufficiente per l\'AI: uso OCR + regole');
+    var pillL = document.getElementById('ai-status-pill'); if(pillL) pillL.textContent = 'regole';
+    return null;
+  }
+  if (isLowEnd()) {
+    updatePipelineStatus('⚠️ AI attiva su dispositivo lento: le risposte potrebbero essere lente');
   }
 
   updatePipelineStatus('⏳ Caricamento SmolLM2-135M (cache del browser)…');
@@ -494,17 +510,18 @@ async function initVisionPipeline() {
   pipelineLoading = true;
   try {
     await initOCR();
-    // L'AI è opzionale: se il download/init fallisce, si prosegue con OCR + regole
-    try {
-      const gen = await initSmolLM();
-      llmReady = !!gen;
-    } catch (e) {
-      console.warn('AI non disponibile, uso solo OCR + regole:', e);
-      llmReady = false;
-      toast('⚠️ AI non caricata: procedo con OCR + regole locali', 'warn');
+    // AI locale 135M solo se esplicitamente abilitata (di default è remota)
+    if (USE_LOCAL_LLM) {
+      try {
+        const gen = await initSmolLM();
+        llmReady = !!gen;
+      } catch (e) {
+        console.warn('AI locale non disponibile, uso solo OCR + regole:', e);
+        llmReady = false;
+      }
     }
     pipelineReady = true;
-    toast(llmReady ? '🧠 Pipeline OCR+AI pronta!' : '✅ Pipeline OCR pronta (senza AI)');
+    toast(USE_LOCAL_LLM && llmReady ? '🧠 Pipeline OCR+AI locale pronta!' : '✅ Pipeline OCR pronta (AI remota se attiva)');
   } catch (e) {
     console.error('Pipeline init error:', e);
     toast('⚠️ Errore init pipeline: ' + e.message, 'error');
@@ -522,7 +539,7 @@ async function ocrFromCanvas(canvas) {
 
 // ── 5. Estrazione strutturata con SmolLM2 ──
 async function extractFieldsWithLLM(rawText) {
-  if (!llmReady) return {};
+  if (!USE_LOCAL_LLM || !llmReady) return {};
   const gen = await initSmolLM();
   if (!gen) return {};
 
@@ -559,6 +576,20 @@ async function extractFieldsWithLLM(rawText) {
 }
 
 // ── 6. PIPELINE COMPLETA: frame → barcode + OCR + LLM → apprendimento ──
+// Estrazione campi via server (modello remoto Vercel)
+async function remoteExtractLabel(text){
+  try{
+    const r = await fetch('/api/label', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text })
+    });
+    if(!r.ok) return null;
+    const data = await r.json();
+    return (data && data.fields) ? data.fields : null;
+  }catch(e){ console.warn('remoteExtractLabel:', e); return null; }
+}
+
 async function scanLabelFull(canvas) {
   updatePipelineStatus('📷 Analisi etichetta in corso…');
 
@@ -576,9 +607,13 @@ async function scanLabelFull(canvas) {
   const ocrText = await ocrFromCanvas(canvas);
   console.log('[OCR raw]', ocrText);
 
-  // C) Estrazione: prima LLM (se disponibile), poi fallback a regole locali
+  // C) Estrazione: 1) AI remota (server), 2) LLM locale, 3) regole locali
   let extracted = {};
-  if (ocrText.trim().length > 3) {
+  if (ocrText.trim().length > 3 && state.useAI !== false) {
+    extracted = (await remoteExtractLabel(ocrText)) || {};
+    console.log('[Remote extracted]', extracted);
+  }
+  if (!extracted.name && !extracted.brand && !extracted.articleCode && ocrText.trim().length > 3 && state.useAI !== false) {
     extracted = (await extractFieldsWithLLM(ocrText)) || {};
     console.log('[LLM extracted]', extracted);
   }
@@ -736,17 +771,21 @@ function sendLabelToCatalog() {
 /* =========================================================
    STATO
    ========================================================= */
-// Scelta AI predefinita in base alle capacità del dispositivo.
-// Su telefoni deboli (<=4 GB e senza WebGPU) parte con AI spenta (solo regole),
-// ma l'utente può attivarla dall'interruttore.
-function defaultUseAI(){
+// Rileva dispositivi di fascia bassa (es. Redmi Note 8T: 4 GB, no WebGPU)
+function isLowEnd(){
   try {
     var mem = navigator.deviceMemory || 0;
     var cores = navigator.hardwareConcurrency || 0;
     var gpu = !!navigator.gpu;
-    if(mem && mem <= 4 && !gpu) return false;
-    if(cores && cores <= 4 && !gpu) return false;
+    if(mem && mem <= 4 && !gpu) return true;
+    if(cores && cores <= 4 && !gpu) return true;
   } catch(e){}
+  return false;
+}
+
+// Scelta AI predefinita: attiva (l'utente vuole usare il modello).
+// Resta la protezione RAM <=3 GB in initSmolLM e l'interruttore per disattivarla.
+function defaultUseAI(){
   return true;
 }
 
@@ -784,6 +823,42 @@ function loadState(){
 }
 function saveState(){
   try { localStorage.setItem('mg_state', JSON.stringify(state)); } catch(e){}
+  if(REMOTE_DB) pushRemoteState();
+}
+
+// ── Database condiviso online (repo GitHub) ──
+function sharedState(){
+  return { order: state.order, catalog: state.catalog, history: state.history, model: state.model };
+}
+let _remoteTimer = null;
+function pushRemoteState(){
+  clearTimeout(_remoteTimer);
+  _remoteTimer = setTimeout(async () => {
+    try{
+      await fetch('/api/state', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ state: sharedState() })
+      });
+    }catch(e){ console.warn('pushRemoteState:', e); }
+  }, 900);
+}
+async function pullRemoteState(){
+  if(!REMOTE_DB) return false;
+  try{
+    const r = await fetch('/api/state');
+    if(!r.ok) return false;
+    const d = await r.json();
+    if(d && d.state){
+      const s = d.state;
+      if(Array.isArray(s.order)) state.order = s.order;
+      if(Array.isArray(s.catalog)) state.catalog = s.catalog;
+      if(Array.isArray(s.history)) state.history = s.history;
+      if(s.model && typeof s.model === 'object') state.model = s.model;
+      return true;
+    }
+  }catch(e){ console.warn('pullRemoteState:', e); }
+  return false;
 }
 loadState();
 
@@ -1727,9 +1802,7 @@ function quickAsk(q){
   sendAI();
 }
 
-async function generateAIReply(text){
-  const gen = await initSmolLM();
-  if(!gen) return null;
+function buildChatMessages(text){
   const ord = (state.order||[]).slice(0,20).map(i =>
     `${i.name||''}${i.brand?(' '+i.brand):''}${i.size?(' T.'+i.size):''}${i.done?'(fatto)':''}`.trim());
   const cat = (state.catalog||[]).slice(0,10).map(c => `${c.name||''}${c.brand?(' '+c.brand):''}`.trim());
@@ -1742,9 +1815,32 @@ async function generateAIReply(text){
     + `Prodotti in memoria: ${memN}.`;
   const recent = (state.chatHistory||[]).filter(m => m && !m.typing).slice(-6)
     .map(m => ({ role: m.role==='user' ? 'user' : 'assistant', content: String(m.text||'') }));
-  const prompt = [{ role:'system', content: sys }, ...recent, { role:'user', content: text }];
+  return [{ role:'system', content: sys }, ...recent, { role:'user', content: text }];
+}
+
+// AI remota (modello sul server Vercel, nessuna esecuzione sul telefono)
+async function remoteGenerateReply(text){
+  try{
+    const r = await fetch('/api/chat', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ messages: buildChatMessages(text), max_tokens: 200, temperature: 0.3 })
+    });
+    if(!r.ok) return null;
+    const data = await r.json();
+    const s = String((data && data.reply) || '').trim();
+    return s || null;
+  }catch(e){ console.warn('remoteGenerateReply:', e); return null; }
+}
+
+// AI locale (solo su dispositivi capaci) — 135M in-browser
+async function generateAIReply(text){
+  if(!USE_LOCAL_LLM) return null;
+  const gen = await initSmolLM();
+  if(!gen) return null;
+  const prompt = buildChatMessages(text);
   const out = await gen(prompt, {
-    max_new_tokens: 200,
+    max_new_tokens: isLowEnd() ? 120 : 200,
     temperature: 0.3,
     do_sample: true,
     return_full_text: false
@@ -1765,10 +1861,12 @@ async function sendAI(){
   let reply = null;
   try {
     if(state.useAI !== false){
-      try {
-        reply = await generateAIReply(text);
-      } catch(e){
-        console.warn('Assistente LLM non disponibile, uso regole:', e);
+      // 1) AI remota (server) — non blocca il telefono
+      reply = await remoteGenerateReply(text);
+      // 2) AI locale (solo dispositivi capaci)
+      if(!reply){
+        try { reply = await generateAIReply(text); }
+        catch(e){ console.warn('Assistente LLM locale non disponibile:', e); }
       }
     }
     if(!reply) reply = assistantRespond(text);
@@ -3167,6 +3265,13 @@ ensureModel();
 renderModel();
 updateBadge();
 refreshCamStatus();
+// Carica il database condiviso online (se disponibile) e ridisegna
+pullRemoteState().then(ok => {
+  if(ok){
+    renderOrder(); renderDashboard(); renderCatalog(); ensureModel(); renderModel(); updateBadge();
+    toast('☁️ Database magazzino caricato dal server');
+  }
+});
 document.addEventListener('visibilitychange', () => { if(!document.hidden) refreshCamStatus(); });
 </script>
 </body>
