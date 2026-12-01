@@ -915,6 +915,7 @@ function loadState(){
 }
 function saveState(){
   try { localStorage.setItem('mg_state', JSON.stringify(state)); } catch(e){}
+  localDirty = true;
   if(REMOTE_DB && remoteReady) pushRemoteState();
 }
 
@@ -922,26 +923,30 @@ function saveState(){
 function sharedState(){
   return { order: state.order, catalog: state.catalog, history: state.history, model: state.model, skills: state.skills };
 }
-let _remoteTimer = null, remoteReady = false, lastSha = null;
+let _remoteTimer = null, remoteReady = false, lastSha = null, localDirty = false, lastPushed = '';
 function setSyncStatus(t){ var e=document.getElementById('sync-status'); if(e) e.textContent=t; }
 
 function pushRemoteState(){
   if(!REMOTE_DB || !remoteReady) return;
   clearTimeout(_remoteTimer);
   _remoteTimer = setTimeout(async () => {
+    const json = JSON.stringify(sharedState());
+    if(json === lastPushed){ localDirty = false; return; }
     try{
       const r = await fetch('/api/state', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ state: sharedState() })
       });
-      setSyncStatus(r.ok ? ('✅ sincronizzato '+new Date().toLocaleTimeString('it-IT')) : ('⚠️ errore push '+r.status));
+      if(r.ok){ lastPushed = json; localDirty = false; setSyncStatus('✅ sincronizzato '+new Date().toLocaleTimeString('it-IT')); }
+      else setSyncStatus('⚠️ errore push '+r.status);
     }catch(e){ setSyncStatus('⚠️ push offline'); }
-  }, 900);
+  }, 1500);
 }
 
 async function pullRemoteState(silent){
   if(!REMOTE_DB) return false;
+  if(localDirty){ if(!silent) setSyncStatus('⏳ modifiche locali non ancora sincronizzate'); return false; }
   try{
     const r = await fetch('/api/state');
     if(!r.ok) return false;

@@ -1,6 +1,6 @@
 const TOKEN = process.env.GITHUB_TOKEN;
 const REPO = process.env.GITHUB_REPO || "TheBound89/DS-AIF"; // formato "owner/repo"
-const BRANCH = process.env.GITHUB_BRANCH || "main";
+const BRANCH = process.env.STATE_BRANCH || "data"; // branch separato: i commit non fanno redeploy
 const PATH = process.env.STATE_PATH || "data/magazzino.json";
 
 function ghHeaders() {
