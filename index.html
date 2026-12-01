@@ -603,8 +603,9 @@ async function scanLabelFull(canvas) {
     }
   } catch (e) { /* fallback: il tuo ZXing già esistente lo gestisce */ }
 
-  // B) OCR (Tesseract) + immagine per l'AI vision
-  const ocrText = await ocrFromCanvas(canvas);
+  // B) OCR (Tesseract) opzionale + immagine per l'AI vision
+  let ocrText = '';
+  try { ocrText = await ocrFromCanvas(canvas); } catch(e){ console.warn('OCR non disponibile, proseguo con la sola immagine:', e); }
   console.log('[OCR raw]', ocrText);
   let imageData = '';
   try { imageData = canvas.toDataURL('image/jpeg', 0.85); } catch(e){}
@@ -682,15 +683,10 @@ function updatePipelineStatus(msg) {
 let lastLabelItem = null;
 
 async function triggerLabelScan() {
-  // Assicurati che la pipeline sia inizializzata
-  if (!pipelineReady) {
-    toast('⏳ Inizializzo OCR + AI, attendi…', 'info');
-    await initVisionPipeline();
-    if (!pipelineReady) return;
-  }
+  // L'AI vision non dipende dall'OCR: cattura subito il frame e invialo al server.
 
   // Cattura frame dal video della fotocamera
-  const video = document.getElementById('scanner-video')    // adatta all'id del tuo <video>
+  const video = document.getElementById('scanner-video')
                || document.querySelector('video');
   if (!video || video.paused) {
     toast('Avvia prima la fotocamera', 'error');
