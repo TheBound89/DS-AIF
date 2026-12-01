@@ -254,6 +254,9 @@ label:first-child{margin-top:0}
         <input type="checkbox" id="use-ai-toggle" style="width:auto;margin:0" checked onchange="toggleAI(this.checked)">
         Usa AI (modello scaricato)
       </label>
+      <div style="text-align:center;margin:0.25rem 0">
+        <button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="clearAIModel()">🗑 Rimuovi modello AI (libera spazio)</button>
+      </div>
 
       <!-- Bottone scansione etichetta completa -->
       <button class="btn btn-primary btn-full"
@@ -786,6 +789,31 @@ loadState();
 
 // Sincronizza l'interruttore AI con lo stato salvato
 (function(){ var t = document.getElementById('use-ai-toggle'); if(t) t.checked = state.useAI !== false; })();
+
+async function clearAIModel(){
+  if(!confirm('Rimuovere il modello AI dalla cache? Si ricaricherà alla prossima scansione.')) return;
+  try{
+    if('caches' in window){
+      const keys = await caches.keys();
+      const targets = keys.filter(k => /transformers|smol|huggingface|onnx|webllm/i.test(k));
+      await Promise.all(targets.map(k => caches.delete(k)));
+    }
+    if(window.indexedDB && indexedDB.databases){
+      const dbs = await indexedDB.databases();
+      await Promise.all(dbs.map(d => new Promise(res => {
+        if(!d || !d.name || !/transformers|onnx|webllm|smol/i.test(d.name)) return res();
+        const r = indexedDB.deleteDatabase(d.name);
+        r.onsuccess = r.onerror = r.onblocked = () => res();
+      })));
+    }
+  }catch(e){ console.warn('clearAIModel:', e); }
+  smolGenerator = null;
+  pipelineReady = false;
+  llmReady = false;
+  var pill = document.getElementById('ai-status-pill'); if(pill) pill.textContent = state.useAI === false ? 'regole' : 'offline';
+  updatePipelineStatus('🗑 Modello AI rimosso dalla cache');
+  toast('🗑 Modello AI rimosso: si ricaricherà alla prossima scansione');
+}
 
 function toggleAI(on){
   state.useAI = !!on;
