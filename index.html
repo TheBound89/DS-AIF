@@ -2037,6 +2037,48 @@ async function generateAIReply(text){
   return s || null;
 }
 
+async function remoteParseAction(text){
+  try{
+    const r = await fetch('/api/action', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text })
+    });
+    if(!r.ok) return null;
+    const d = await r.json();
+    return (d && d.action) ? d.action : null;
+  }catch(e){ console.warn('remoteParseAction:', e); return null; }
+}
+
+function execAction(a){
+  if(!a || !a.action || a.action==='none') return null;
+  if(a.action==='add_order'){
+    const qty = Math.max(1, parseInt(a.qty,10) || 1);
+    const cands = state.catalog.filter(c=>{
+      const hay = norm([c.name,c.brand,c.code,c.ean,c.color].join(' '));
+      if(a.brand && !hay.includes(norm(a.brand))) return false;
+      if(a.model && !hay.includes(norm(a.model))) return false;
+      if(a.color && !hay.includes(norm(a.color))) return false;
+      return true;
+    });
+    const src = cands[0];
+    const brand = a.brand || (src && src.brand) || '';
+    const name  = a.model || (src && src.name) || (brand ? 'Scarpa '+brand : 'Prodotto');
+    const color = a.color || (src && src.color) || '';
+    const code  = a.code  || (src && src.code)  || '';
+    const size  = a.size  || (src && src.size)  || '';
+    const ean   = a.ean   || (src && src.ean)   || '';
+    const items = [];
+    for(let i=0;i<qty;i++) items.push({id:newId(), name, brand, size, color, ean, code, date:todayISO(), corriere:'', done:false, type:(src&&src.type)||'👟'});
+    pushToOrder(items);
+    return '✅ Aggiunti all\'ordine ('+items.length+'):\n'+items.map(i=>'• '+fmtItem(i)).join('\n');
+  }
+  if(a.action==='add_catalog'){
+    const ok = addToCatalog({name:a.model||'', brand:a.brand||'', code:a.code||'', size:a.size||'', color:a.color||'', ean:a.ean||'', qty:Math.max(1,parseInt(a.qty,10)||1)});
+    return ok ? '✅ Salvato nel catalogo.' : null;
+  }
+  return null;
+}
+
 async function sendAI(){
   const input = document.getElementById('chat-input');
   const text = (input.value||'').trim();
@@ -2047,9 +2089,14 @@ async function sendAI(){
   await new Promise(r => setTimeout(r, 120));
   let reply = null;
   try {
-    // 1) Esegui sempre il motore a regole: applica le azioni (ordine/catalogo) e risponde
-    reply = assistantRespond(text);
-    // 2) Se il motore non ha riconosciuto un comando, prova l'AI (solo testo, non azioni)
+    // 1) Skill azione: l'AI interpreta il comando e lo esegue davvero
+    if(state.useAI !== false){
+      const a = await remoteParseAction(text);
+      reply = execAction(a);
+    }
+    // 2) Fallback al motore a regole
+    if(!reply) reply = assistantRespond(text);
+    // 3) Se ancora non riconosciuto, prova l'AI per una risposta libera
     if(state.useAI !== false && /^Non ho capito la richiesta/.test(reply)){
       let ai = await remoteGenerateReply(text);
       if(!ai){ try { ai = await generateAIReply(text); } catch(e){} }

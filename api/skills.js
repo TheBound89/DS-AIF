@@ -16,3 +16,16 @@ ESEMPI (formato):
 {"brand":"UGG","name":"W LOWMEL","articleCode":"1144032","color":"CHE","size":"39","ean":"0197634289908"}`;
 
 export const MAX_TOKENS = 220;
+
+// Skill per trasformare una frase in un'azione eseguibile (ordini/catalogo).
+export const ACTION_SKILL = `Sei un parser di comandi per un magazzino di calzature.
+Leggi la frase dell'utente e rispondi SOLO con JSON valido, senza commenti.
+Formato: {"action":"add_order"|"add_catalog"|"search"|"summary"|"none","qty":1,"brand":"","model":"","size":"","color":"","code":"","ean":""}
+Regole:
+- "Aggiungimi 2 Ugg all'ordine" -> {"action":"add_order","qty":2,"brand":"UGG"}.
+- "2 paia di Nike Air Max 42 nero" -> {"action":"add_order","qty":2,"brand":"Nike","model":"Air Max","size":"42","color":"nero"}.
+- "salva Puma Suede 41 blu in catalogo" -> {"action":"add_catalog","qty":1,"brand":"Puma","model":"Suede","size":"41","color":"blu"}.
+- "cerca Adidas taglia 44" -> {"action":"search","brand":"Adidas","size":"44"}.
+- "riepilogo" -> {"action":"summary"}.
+- qty di default 1; "paia"/"pa" vale come qty. Non inventare dati: se mancano, lascia stringa vuota.
+- Se non è un comando di magazzino, {"action":"none"}.`;
