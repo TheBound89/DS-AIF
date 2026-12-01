@@ -1152,16 +1152,25 @@ function renderOrder(){
         <strong>📅 ${esc(g.date)}${g.corriere!=='Nessuno'?' · 🚚 '+esc(g.corriere):''}</strong>
         <span class="pill pill-blue">${g.items.length} art. · ${done} fatti</span>
       </div>`;
-    const items = g.items.map(item => `
+    const items = g.items.map(item => {
+      const chips = [];
+      if(item.brand)  chips.push('🏷️ '+esc(item.brand));
+      if(item.size)   chips.push('📏 '+esc(item.size));
+      if(item.color)  chips.push('🎨 '+esc(item.color));
+      if(item.ean)    chips.push('🔢 '+esc(item.ean));
+      const meta = chips.length
+        ? chips.map(c => `<span class="pill pill-blue" style="margin-right:4px">${c}</span>`).join('')
+        : '<span style="color:var(--warn);font-size:0.8rem">⚠️ dati mancanti — completa marca/taglia/colore</span>';
+      return `
       <div class="order-item ${item.done?'done':''}" id="oi-${item.id}">
         <input type="checkbox" ${item.done?'checked':''} onchange="toggleItem(${item.id})">
         <div class="order-info">
-          <div class="order-name">${esc(item.name)}${item.size?' — Taglia '+esc(item.size):''}${item.color?' / '+esc(item.color):''}</div>
-          <div class="order-meta">${esc(item.brand||'—')} ${item.ean?'<span class="order-code">'+esc(item.ean)+'</span>':''}</div>
+          <div class="order-name">${esc(item.name)}</div>
+          <div class="order-meta" style="margin-top:2px">${meta}</div>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="removeFromOrder(${item.id})" title="Rimuovi">🗑</button>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
     return header + items;
   }).join('');
   updateBadge();
@@ -2419,6 +2428,7 @@ function assistantAddOrder(raw){
   const src = found || (learned ? prototypeToItem(learned) : null);
   const brand = p.brand || (src ? (src.brand||'') : '');
   let name = p.model || (src ? src.name : '');
+  name = String(name).replace(/^\d+\s*/,'').trim();
   if(!name && brand) name = 'Scarpa '+brand;
   if(!name) name = 'Prodotto';
   const color = p.color || (src ? (src.color||'') : '');

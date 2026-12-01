@@ -51,11 +51,16 @@ export default async function handler(req, res) {
       if (!incoming || typeof incoming !== "object") {
         return res.status(400).json({ error: "state obbligatorio" });
       }
-      const { sha } = await readFile();
+      const current = await readFile();
+      // Non sovrascrivere un DB non vuoto con uno vuoto (evita cancellazioni accidentali)
+      const emptyIncoming = incoming && (!incoming.order || !incoming.order.length) && (!incoming.catalog || !incoming.catalog.length);
+      const hasExisting = current.state && ((current.state.order && current.state.order.length) || (current.state.catalog && current.state.catalog.length));
+      if (emptyIncoming && hasExisting) {
+        return res.status(200).json({ ok: true, skipped: true });
+      }
       try {
-        await writeFile(incoming, sha);
+        await writeFile(incoming, current.sha);
       } catch (e) {
-        // conflitto di concorrenza: rileggi lo sha e riprova una volta
         const r2 = await readFile();
         await writeFile(incoming, r2.sha);
       }
