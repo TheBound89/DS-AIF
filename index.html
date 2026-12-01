@@ -597,17 +597,34 @@ async function extractFieldsWithLLM(rawText) {
 
 // ── 6. PIPELINE COMPLETA: frame → barcode + OCR + LLM → apprendimento ──
 // Estrazione campi via server (modello remoto Vercel)
-async function remoteExtractLabel(image, text){
+async function remoteExtractLabel(image, text, hints){
   try{
     const r = await fetch('/api/label', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ image: image || '', text: text || '' })
+      body: JSON.stringify({ image: image || '', text: text || '', hints: hints || '' })
     });
     if(!r.ok) return null;
     const data = await r.json();
     return (data && data.fields) ? data.fields : null;
   }catch(e){ console.warn('remoteExtractLabel:', e); return null; }
+}
+
+// Riepilogo compatto di ciò che il magazzino ha già imparato (guida Gemini, pochi token)
+function buildLabelHints(){
+  const ps = (state.model && Array.isArray(state.model.prototypes)) ? state.model.prototypes : [];
+  if(!ps.length) return '';
+  const uniq = (arr,n) => [...new Set(arr.filter(Boolean))].slice(0,n);
+  const brands = uniq(ps.map(p=>p.brand), 30);
+  const codes  = uniq(ps.map(p=>p.articleCode), 20);
+  const colors = uniq(ps.map(p=>p.color), 15);
+  const sizes  = uniq(ps.map(p=>p.sizes&&p.sizes.eu!=null?String(p.sizes.eu):''), 15);
+  let h = '';
+  if(brands.length) h += 'Marche note: '+brands.join(', ')+'.\n';
+  if(codes.length)  h += 'Codici articolo già visti: '+codes.join(', ')+'.\n';
+  if(colors.length) h += 'Colori/codici colore: '+colors.join(', ')+'.\n';
+  if(sizes.length)  h += 'Taglie EU viste: '+sizes.join(', ')+'.';
+  return h.trim();
 }
 
 async function scanLabelFull(canvas) {
@@ -649,7 +666,7 @@ async function scanLabelFull(canvas) {
 
   // C) Estrazione: solo se la memoria non ha già dato i campi → AI remota vision, poi LLM, poi regole
   if (!extracted.name && !extracted.brand && !extracted.articleCode && state.useAI !== false && (imageData || ocrText.trim().length > 3)) {
-    extracted = (await remoteExtractLabel(imageData, ocrText)) || {};
+    extracted = (await remoteExtractLabel(imageData, ocrText, buildLabelHints())) || {};
     console.log('[Remote extracted]', extracted);
   }
   if (!extracted.name && !extracted.brand && !extracted.articleCode && ocrText.trim().length > 3 && state.useAI !== false) {

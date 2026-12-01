@@ -35,6 +35,9 @@ export default async function handler(req, res) {
     }
 
     const parts = [{ text: SYS }];
+    if (body.hints) {
+      parts.push({ text: "CONTESTO APPRESO DAL MAGAZZINO (usalo per riconoscere marca/codici/colori già visti):\n" + String(body.hints).slice(0, 1200) });
+    }
     if (image) {
       const m = image.match(/^data:(.+?);base64,(.*)$/s);
       if (m) {
