@@ -101,6 +101,9 @@ label:first-child{margin-top:0}
 .cat-icon{width:38px;height:38px;border-radius:8px;background:var(--bg2);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0}
 .cat-info{flex:1;min-width:0}
 .cat-name{font-size:0.9rem;font-weight:500}
+.memory-info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:5px;padding:0;border:1px solid var(--muted);border-radius:50%;background:transparent;color:var(--muted);font:600 0.68rem/1 sans-serif;cursor:help;vertical-align:middle}
+.memory-info::after{content:attr(data-tooltip);position:absolute;z-index:20;top:calc(100% + 6px);left:0;width:max-content;max-width:min(280px,80vw);padding:0.45rem 0.6rem;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:0.75rem;font-weight:400;line-height:1.4;white-space:normal;text-align:left;box-shadow:0 4px 12px #0006;opacity:0;visibility:hidden;pointer-events:none;transition:opacity 0.12s}
+.memory-info:hover::after,.memory-info:focus-visible::after{opacity:1;visibility:visible}
 .cat-meta{font-size:0.75rem;color:var(--muted)}
 .cat-code{font-size:0.7rem;color:var(--accent2);font-family:monospace;background:var(--bg2);padding:1px 5px;border-radius:4px}
 /* AI Chat */
@@ -1453,11 +1456,13 @@ function addToCatalog(data){
   let html = '';
 
   if(items.length){
-    html += items.map(c => `
+    html += items.map(c => {
+      const memoryInfo = catalogMemoryInfo(c);
+      return `
       <div class="catalog-item">
         <div class="cat-icon">${esc(c.type||'👟')}</div>
         <div class="cat-info">
-          <div class="cat-name">${esc(c.name)}${c.size?' — '+esc(c.size):''}</div>
+          <div class="cat-name">${esc(c.name)}${c.size?' — '+esc(c.size):''}<button class="memory-info" type="button" aria-label="Info memoria: ${esc(c.name)}" title="${esc(memoryInfo)}" data-tooltip="${esc(memoryInfo)}">i</button></div>
           <div class="cat-meta">${esc(c.brand||'')}${c.color?' / '+esc(c.color):''}${c.code?' • <span class="cat-code">'+esc(c.code)+'</span>':''}</div>
           ${c.ean?'<div class="cat-code" style="margin-top:2px">EAN: '+esc(c.ean)+'</div>':''}
           ${c.qty?'<div style="margin-top:2px"><span class="pill pill-blue">Qtà: '+esc(c.qty)+'</span></div>':''}
@@ -1469,35 +1474,8 @@ function addToCatalog(data){
           <button class="btn btn-ghost btn-sm" onclick="deleteCatalog(${c.id})" style="color:#fff">🗑 Cancella</button>
         </div>
       </div>
-    `).join('');
-  }
-
-  // Prototipi salvati solo in Memoria (non ancora nel Catalogo)
-  const modelProtos = (state.model && Array.isArray(state.model.prototypes)) ? state.model.prototypes : [];
-  const catEans = new Set(state.catalog.map(c => c.ean).filter(Boolean));
-  const memOnly = modelProtos.filter(p => {
-    if(p.ean && catEans.has(p.ean)) return false;
-    return matchItem({name:p.name, brand:p.brand, code:p.articleCode||p.internalCode, ean:p.ean, color:p.color, type:p.type});
-  });
-
-  if(memOnly.length){
-    const srcIcon = s => s === 'scanner' ? '📷' : s === 'etichetta' ? '🏷️' : s === 'import' ? '⬆️' : '🧠';
-    html += `<div class="card-title" style="margin-top:1rem">🧠 Dalla Memoria <span class="pill pill-blue">${memOnly.length} da importare</span></div>`;
-    html += memOnly.map(p => `
-      <div class="catalog-item">
-        <div class="cat-icon">${esc(p.type || srcIcon(p.source))}</div>
-        <div class="cat-info">
-          <div class="cat-name">${esc(p.name || 'Senza nome')}${p.brand?' · '+esc(p.brand):''}</div>
-          <div class="cat-meta">${esc(sizesLabel(p) || 'taglie —')}${p.color?' / '+esc(p.color):''}</div>
-          <div class="cat-code">EAN ${esc(p.ean || '—')}${p.articleCode?' · '+esc(p.articleCode):''}</div>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:4px">
-          <button class="btn btn-ghost btn-sm" onclick="orderFromModel(${p.id})">📋 Ordina</button>
-          <button class="btn btn-primary btn-sm" onclick="importModelToCatalog(${p.id})">➕ Importa</button>
-          <button class="btn btn-ghost btn-sm" onclick="forgetPrototype(${p.id})" style="color:#fff">🗑 Cancella</button>
-        </div>
-      </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   if(!html){
@@ -1507,20 +1485,27 @@ function addToCatalog(data){
   list.innerHTML = html;
 }
 
-function importModelToCatalog(id){
-  const p = ensureModel().prototypes.find(x => x.id === id);
-  if(!p) return;
-  const ok = addToCatalog({
-    name: p.name || (p.brand ? 'Scarpa '+p.brand : ''),
-    brand: p.brand||'',
-    code: p.articleCode || p.internalCode || '',
-    size: p.sizes && p.sizes.eu != null ? String(p.sizes.eu).replace('.',',') : '',
-    color: p.color||'',
-    ean: p.ean||'',
-    type: p.type||'👟',
-    notes: ''
+function catalogMemoryInfo(item){
+  const ean = item.ean ? gtinNormalize(item.ean).gtin : '';
+  const code = keyify(item.code || '');
+  const prototype = ensureModel().prototypes.find(p => {
+    if((p.source || 'etichetta') === 'catalogo') return false;
+    const sameEan = ean && p.ean && gtinNormalize(p.ean).gtin === ean;
+    const sameCode = code && [p.articleCode, p.internalCode].some(value => keyify(value || '') === code);
+    return sameEan || sameCode;
   });
-  if(ok){ renderModel(); renderCatalog(); }
+  if(!prototype) return 'Non presente nella Memoria.';
+
+  const sources = {
+    scanner: 'Scanner',
+    etichetta: 'Etichetta',
+    import: 'Importazione',
+    assistente: 'Assistente'
+  };
+  const name = [prototype.name, prototype.brand].filter(Boolean).join(' · ') || 'Prodotto';
+  const size = sizesLabel(prototype);
+  const source = sources[prototype.source] || 'Memoria';
+  return 'Presente in Memoria: ' + name + (size ? ' — ' + size : '') + ' · origine: ' + source + '.';
 }
 
 function orderFromCatalog(id){
@@ -2909,6 +2894,17 @@ function ensureModel(){
   return m;
 }
 
+function countStoredModelCodes(){
+  const codes = new Set();
+  ensureModel().prototypes
+    .filter(p => (p.source || 'etichetta') !== 'catalogo')
+    .forEach(p => [p.ean, p.articleCode, p.internalCode].forEach(code => {
+      const normalized = keyify(code || '');
+      if(normalized) codes.add(normalized);
+    }));
+  return codes.size;
+}
+
 /* ---------- GTIN / EAN ---------- */
 function digitsOnly(s){ return String(s == null ? '' : s).replace(/\D+/g,''); }
 
@@ -3336,7 +3332,7 @@ function renderModel(){
   const fromCat = ps.filter(p => (p.source || '') === 'catalogo');
 
   if(pill) pill.textContent = mem.length + ' in memoria';
-  if(stat) stat.textContent = 'codici visti ' + state.model.stats.lookups;
+  if(stat) stat.textContent = 'codici memorizzati ' + countStoredModelCodes();
 
   if(!mem.length){
     list.innerHTML =
@@ -3352,7 +3348,6 @@ function renderModel(){
   const memHtml = mem
     .slice()
     .sort((a,b)=> (b.updatedAt||0) - (a.updatedAt||0))
-    .slice(0,50)
     .map(p => `
       <div class="catalog-item">
         <div class="cat-icon">${esc(p.type || srcIcon(p.source))}</div>
@@ -3487,7 +3482,7 @@ function assistantModelInfo(){
   ensureModel();
   const n = state.model.prototypes.length;
   if(!n) return 'La memoria è vuota.\nApri la scheda 🧠 Memoria e incolla il testo di un\'etichetta: imparo marca, modello, EAN, codici e taglie.';
-  return '🧠 Conosco '+pl(n,'prodotto','prodotti')+' e ho riconosciuto '+state.model.stats.lookups+' codici.\nApri la scheda 🧠 Memoria per l\'elenco, l\'export o per insegnarmi un\'etichetta nuova.';
+  return '🧠 Conosco '+pl(n,'prodotto','prodotti')+' e ho '+countStoredModelCodes()+' codici memorizzati.\nApri la scheda 🧠 Memoria per l\'elenco, l\'export o per insegnarmi un\'etichetta nuova.';
 }
 
 /* =========================================================
